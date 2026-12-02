@@ -67,7 +67,7 @@ External links go to your browser. Page may be framed only by itself and VS Code
    - **Ship it**: background agent pushes PR branches, opens real PRs (one per affected repo) for exact
      snapshot shown. Branch already has an open PR: the push updates it, no second PR. A live overlay shows snapshot verification, branch pushes and PR creation by repository.
      Runner claims and verifies the snapshot itself, no model: about a second. Worktree changed since the click: blocked at once, nothing pushed.
-     Checks recorded at publish (`publish --checks`) passed on those exact bytes: agent reuses them, runs only required ones the record lacks. Header shows the record.
+     Agents run local checks before publishing. The review header shows results supplied with `publish --checks`. Ship it proceeds to the push even when that record is empty or partial.
      Each repository ends at **PR opened** (new) or **PR updated** (existing PR received the push).
      Hide it to keep reading, or reopen **Submission details** for status and PR links. Never merges or deploys. Done: review moves to **Completed** with green
      **PR submitted** token.

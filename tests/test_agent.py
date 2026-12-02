@@ -189,7 +189,7 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(call['argv'][1:7], ['--print', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose']); self.assertIn('auto', call['argv'])
         for text in [f'PrePR request: {request}', 'github: gh CLI; target main', 'Target branch main.', 'Never merge. Never deploy.', 'send updating instead of creating',
                      'Never run `ship-claim`', 'Worktrees verified identical', f'app: HEAD {"b"*40} · 1 files in scope', 'First attempt: nothing was pushed',
-                     str(review_agent.folder('demo')/'watch.ship.json'), 'None recorded for this snapshot']:
+                     str(review_agent.folder('demo')/'watch.ship.json'), '(none recorded)', 'Skip local tests, lint, scans and builds during Ship it']:
             self.assertIn(text, call['prompt'])
         decision = self.view()['decision']; self.assertEqual((decision['status'], decision['result']), ('shipped', 'app: https://example.invalid/pr/1'))
         self.assertEqual(decision['progress'], {'verified': True, 'repos': {'app':'opened'}}, 'runner verified, CLI never claimed')
@@ -224,10 +224,11 @@ class AgentTests(unittest.TestCase):
     def test_checks_recorded_at_publish_are_not_rerun_at_ship(self):
         self.payload['checks'] = 'npm test: 150 passed\nterraform test: 12 passed'
         self.sid = self.api('/api/reviews', self.payload)['snapshot']
-        self.register(); self.api('/api/reviews/demo/decision', {'action': 'ship', 'snapshot': self.sid})
+        self.register(context='Before review, also run lint.')
+        self.api('/api/reviews/demo/decision', {'action': 'ship', 'snapshot': self.sid})
         self.mode('ship'); self.run_job(); prompt = self.calls()[0]['prompt']
-        for text in ['   - npm test: 150 passed\n   - terraform test: 12 passed', 'do not rerun them', 'the record lacks it']: self.assertIn(text, prompt)
-        self.assertNotIn('None recorded', prompt); self.assertEqual(self.view()['decision']['status'], 'shipped')
+        for text in ['   - npm test: 150 passed\n   - terraform test: 12 passed', 'Skip local tests, lint, scans and builds during Ship it', 'even if the check record is empty or partial']: self.assertIn(text, prompt)
+        self.assertNotIn('(none recorded)', prompt); self.assertEqual(self.view()['decision']['status'], 'shipped')
 
     def test_ship_retry_reconciles_and_leaves_moved_head_to_the_agent(self):
         self.register(); self.api('/api/reviews/demo/decision', {'action': 'ship', 'snapshot': self.sid}); self.mode('silent')

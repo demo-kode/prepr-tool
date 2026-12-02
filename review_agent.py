@@ -250,13 +250,7 @@ def ship_prompt(cfg, spec, context, decision, pr, approval, continued=False):
         attempt = 'Retry: an earlier attempt may have pushed or opened PRs. Inspect local commits, remote branches and existing PRs first; reuse matching PRs, never create duplicates.'
     else:
         attempt = 'First attempt: nothing was pushed or opened for this request yet.'
-    if approval['checks']:
-        checks = f"""Recorded as passed on this exact snapshot when it was published:
-{textwrap.indent(approval['checks'], '   - ')}
-   Verified worktrees hold the same bytes, so those results stand: do not rerun them, do not look for more to run.
-   Run a check only when repository PR instructions require it before a PR and the record lacks it."""
-    else:
-        checks = 'None recorded for this snapshot. Run the checks that repository PR instructions or the task context name for this change, with the commands they give. Nothing else.'
+    checks = textwrap.indent(approval['checks'], '   - ') or '   (none recorded)'
     return header(cfg, spec, context, continued=continued) + f"""
 ## Ship it requested
 The reviewer clicked Ship it (request {decision['id']}, snapshot {decision['snapshot_id']}).
@@ -271,22 +265,22 @@ PR platform access as recorded by the user: {access}
 {approved}
 - {verified}
 - {attempt}
+- Check results recorded at publish:
+{checks}
 
 ## What to do
-1. Checks. {checks}
-   Checks must leave the worktrees as approved: run them on a copy, or remove what they generate. Anything ran inside a worktree: `{tool} ship-verify --state {state}` again before committing or pushing. Never write your own comparison.
+1. Skip local tests, lint, scans and builds during Ship it, even if the check record is empty or partial. The publishing agent handles local validation before review. Leave Git hooks and hosted PR policies enabled.
 2. Ship from the review branches listed above. No new branches. Commit remaining in-scope uncommitted changes of the approved snapshot first, then push each branch as it is (squash only when the repository convention requires it).
 3. Follow each repository's PR instructions and templates. One PR per affected repository, from its review branch to its target branch.
    Before opening, look for an open PR from that review branch to its target. Found: the push updated it. Never open a second one; keep its reviewers, votes and description unless repository instructions say otherwise.
    Put `PrePR request: {decision['id']}` in the description of every PR you open. Leave it out of PRs you only update.
 4. Report live status with `{tool} ship-progress --state {state} --repo NAME --stage STAGE` for each approved repo. The reviewer watches these: chain each report onto the command it follows instead of spending a turn on it.
-   Send checking when checks start and checked when they pass. Nothing to run: send checked at once.
    Send pushing before its push and pushed after remote confirmation. Send creating before opening its PR and opened once the PR exists.
    PR already existed: send updating instead of creating, and updated once the PR shows the pushed commit. The reviewer must see no new PR was opened.
    On retry, report the confirmed stage of existing branches and PRs: opened for a PR carrying this request ID, updated for any other PR already open on the branch.
 5. Record the verified result: `{tool} ship-result --state {state} --status shipped --body 'Repository: PR URL'` (one line per repository, a real newline between them: the reviewer copies these links; add ` (updated)` after the URL of a PR you updated).
    Record it as soon as every PR is verified: the reviewer waits on it. Ledgers, work logs and other bookkeeping the instructions ask for come after it, before you end.
-6. Anything that stops you (remote disagrees with the recorded platform, missing target, failed checks, missing credentials): `{tool} ship-result --state {state} --status blocked --body 'reason, plus PRs already created'`. You cannot ask anyone; a clear blocked reason is the answer.
+6. Anything that stops you (remote disagrees with the recorded platform, missing target, rejected push, missing credentials): `{tool} ship-result --state {state} --status blocked --body 'reason, plus PRs already created'`. You cannot ask anyone; a clear blocked reason is the answer.
 7. Never merge. Never deploy. Then end.
 """
 

@@ -25,7 +25,7 @@ README has manifest fields and startup commands.
 
 ## Hand off
 
-- Finish scoped changes and relevant checks. Prepare pinned manifest, publish (below).
+- Finish scoped changes and run local checks required by the task and repository before publishing. Prepare pinned manifest, publish (below).
 - Then hand review to background agent. No question needed: idle watching runs no model.
   `python3 review.py agent-start REVIEW_ID --manifest /path/review.json --context-file /path/context.md`
   Run from task working dir. CLI auto-detected (Codex, Claude Code); else `--agent codex|claude`.
@@ -156,8 +156,7 @@ Prompt starts "You are ..., the unattended background agent". It is whole briefi
 - Decision already `shipped` or `blocked`: report recorded result; never rerun. `reconcile` true:
   earlier attempt may have pushed or opened PRs. Inspect local commits, remote branches, existing
   PRs first. Reuse matching PRs; never blindly create again.
-- `python3 review.py ship-verify --state ...` right after claim: before pushing, before tests or
-  builds (generated untracked files count as changes). Checks HEAD and scoped file hashes against
+- `python3 review.py ship-verify --state ...` right after claim, before pushing. Checks HEAD and scoped file hashes against
   clicked snapshot; review commits already made, so HEAD should match. Changed: stop shipping,
   record `blocked`. Never stretch approval to edits after the click.
 - Ship from review PR branches; never create new branches at ship time. First commit any remaining
@@ -167,10 +166,9 @@ Prompt starts "You are ..., the unattended background agent". It is whole briefi
 - Find each repo's remote and target branch from Git/task context. Keep unrelated edits.
   Create/update one real PR per affected repo from its PR branch. Ship no commits
   outside this change set. Follow repo PR instructions and templates.
-- Checks: verified worktree holds the bytes the record was made on, so recorded checks stand. Never
-  rerun them, never hunt for more. Run only a check repo PR instructions require before a PR and
-  the record lacks. No record: run what repo instructions or task context name. Run on a copy or
-  remove generated files; anything ran inside a worktree: `ship-verify` again before commit/push.
+- Skip local tests, lint, scans and builds during Ship it, including when the snapshot has an empty
+  or partial check record. Use recorded results for the PR description. Leave Git hooks and hosted
+  PR policies enabled.
 - Branch already has an open PR to its target (user iterating on a sent PR): push updates it.
   Never open a second PR. Keep its reviewers, votes and description unless repo instructions differ.
 - For a numbered task, start every hosted PR title in every affected repo with `[#<task number>]`
@@ -187,11 +185,11 @@ Prompt starts "You are ..., the unattended background agent". It is whole briefi
   in chat. Neither result resumes comment watching. Retry of blocked work needs later user
   request; inspect existing remote work first.
 - Report branch and PR work with `review.py ship-progress --state ... --repo NAME --stage STAGE`.
-  Send checking/checked around required checks, pushing/pushed around the push and creating/opened around PR submission.
+  Send pushing/pushed around the push and creating/opened around PR submission.
   Existing PR updated instead: send updating/updated, never creating/opened. Page then shows **PR updated**, not **PR opened**.
 - Runner starts ship run on click, after its own claim and verify. Changed worktree: runner
-  records `blocked` itself, no model run. Run cannot ask: missing target, wrong remote or failed
-  check end as `blocked` with reason.
+  records `blocked` itself, no model run. Run cannot ask: missing target, wrong remote or rejected
+  push end as `blocked` with reason.
 - Ship run failed twice: page shows reason; **Start watching** retries. User asks in chat to finish
   stuck Ship it instead: `agent-stop REVIEW_ID`, then
   `watch-start REVIEW_ID --state /path/watch.json --author NAME` returns `ship_requested`;
