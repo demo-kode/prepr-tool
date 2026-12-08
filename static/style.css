@@ -172,6 +172,12 @@ button.description.open { order: 9; flex-basis: 100%; padding: 0 0 10px; white-s
 .file-actions > button { border-color: transparent; color: var(--muted); }
 .file-actions > button:hover { color: var(--ink); }
 .hunk td { padding: 6px 16px 3px; border: 0; border-top: 1px solid var(--border); background: none; color: var(--muted); }
+/* Expand hidden context: quiet links in the hunk row. */
+.hunk-label { margin-right: 12px; }
+.hunk-expand { margin-right: 4px; padding: 0 7px; border-color: transparent; background: var(--bg); color: var(--accent); font-size: 11px; white-space: nowrap; }
+.hunk-expand:hover { border-color: transparent; background: var(--accent-bg); }
+/* Controls sit above the column divider; rest of the row leaves it draggable. */
+.diff.split .hunk-expand { position: relative; z-index: 3; }
 .diff .empty { background: #151920; }
 /* Comment mark: on the line you point at or tab to. */
 .line-number:before { opacity: 0; }

@@ -3,7 +3,7 @@ const app = document.querySelector('#app');
 // Reviewer name: asked where a comment is written, not in the top bar.
 const author = () => localStorage.getItem('prepr-author') || 'Reviewer';
 const decisionTokens = {closed:['closed','Closed'],shipped:['shipped','PR submitted'],blocked:['blocked','Ship blocked'],requested:['pending','Ship requested'],preparing:['pending','Submitting PRs']};
-const state = { review: null, selected: null, tab: 'files', query: '', threadFilter: 'all', hideNoDiff: localStorage.getItem('prepr-hide-nodiff')!=='0', hideTests: true, sidebarScroll: null, watcher: null, expanded: new Set(), file: null, request: 0, draft: false, view: ['split','unified','raw'].includes(localStorage.getItem('prepr-view')) ? localStorage.getItem('prepr-view') : 'split' };
+const state = { review: null, selected: null, tab: 'files', query: '', threadFilter: 'all', hideNoDiff: localStorage.getItem('prepr-hide-nodiff')!=='0', hideTests: true, sidebarScroll: null, watcher: null, expanded: new Set(), context: new Map(), file: null, request: 0, draft: false, view: ['split','unified','raw'].includes(localStorage.getItem('prepr-view')) ? localStorage.getItem('prepr-view') : 'split' };
 function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; }
 function btn(text, action, cls='') { const n=el('button',cls,text); n.type='button'; if(cls.split(' ').includes('review-edit'))n.disabled=!!state.review?.decision; n.addEventListener('click', () => Promise.resolve(action()).catch(error => toast(error.message))); return n; }
 function iconBtn(label,icon,action,cls='') {
@@ -54,6 +54,44 @@ function carryThread(t,f) {
   const lines=splitLines(f[t.side]);let line=lines[t.line-1]===t.code?t.line:0;
   if(!line&&t.code.trim())lines.forEach((text,i)=>{if(text===t.code&&(!line||Math.abs(i+1-t.line)<Math.abs(line-t.line)))line=i+1;});
   return {...carried,line:line||Math.min(Math.max(t.line,1),Math.max(lines.length,1)),changed:!line};
+}
+// Hunks plus unchanged lines revealed on demand. Gap i sits before block i; last gap follows last block.
+// File text and hunk rows disagree: plain blocks, nothing to expand.
+const CONTEXT_STEP=20;
+function contextBlocks(f,shown) {
+  const plain={blocks:f.blocks.map(b=>({...b,hidden:0})),tail:0};
+  if(!f.blocks.length)return plain;
+  const lines={old:typeof f.old==='string'?splitLines(f.old):[],new:typeof f.new==='string'?splitLines(f.new):[]};
+  const end={old:0,new:0},blocks=[];
+  const gapRows=(from,count)=>{
+    const rows=[];
+    for(let k=from;k<from+count;k++){const text=lines.new[end.new+k];if(text===undefined||text!==lines.old[end.old+k])return null;rows.push({kind:'equal',old:{number:end.old+k+1,text},new:{number:end.new+k+1,text}});}
+    return rows;
+  };
+  for(const [i,block] of f.blocks.entries()){
+    const edge={};
+    for(const side of ['old','new']){
+      const numbers=block.rows.filter(r=>r[side]).map(r=>r[side].number);edge[side]=numbers.length?[numbers[0],numbers.at(-1)]:null;
+      if(block.rows.some(r=>r[side]&&lines[side][r[side].number-1]!==r[side].text))return plain;
+    }
+    if(!edge.old&&!edge.new)return plain;
+    const size=(edge.new||edge.old)[0]-1-end[edge.new?'new':'old'];
+    if(size<0||(edge.old&&edge.new&&edge.old[0]-1-end.old!==size))return plain;
+    const want=shown?.[i]||{},all=(want.down||0)+(want.up||0)>=size;
+    const down=i?all?size:Math.min(want.down||0,size):0,up=all?size-down:Math.min(want.up||0,size);
+    const after=gapRows(0,down),before=gapRows(size-up,up);
+    if(!after||!before)return plain;
+    if(i)blocks.at(-1).rows.push(...after);
+    if(i&&all)blocks.at(-1).rows.push(...block.rows);
+    else blocks.push({oldStart:before[0]?.old.number??block.oldStart,newStart:before[0]?.new.number??block.newStart,rows:[...before,...block.rows],gap:i,hidden:size-down-up,above:i>0});
+    for(const side of ['old','new'])end[side]=edge[side]?edge[side][1]:end[side]+size;
+  }
+  const size=lines.new.length-end.new;
+  if(size<0||lines.old.length-end.old!==size)return plain;
+  const down=Math.min(shown?.[f.blocks.length]?.down||0,size),rows=gapRows(0,down);
+  if(!rows)return plain;
+  blocks.at(-1).rows.push(...rows);
+  return {blocks,tail:size-down};
 }
 function isTest(path) {
   const name=path.split('/').pop();
@@ -287,8 +325,29 @@ function renderFile() {
       const limit=f.rawLimit||2000;lines.slice(0,limit).forEach((text,index)=>appendSingle(rawSide,{number:index+1,text},''));
       if(lines.length>limit)panel.append(btn(`Show next ${Math.min(2000,lines.length-limit).toLocaleString()} lines (${limit.toLocaleString()} / ${lines.length.toLocaleString()})`,()=>{if(!canNavigate())return;const top=panel.scrollTop;f.rawLimit=limit+2000;renderFile();panel.scrollTop=top;},'raw-more'));
     }
-  }else for(const block of f.blocks){
-    const hunk=el('tr','hunk'),cell=el('td','',`@@ before line ${block.oldStart} · after line ${block.newStart} @@`);cell.colSpan=split?2:1;hunk.append(cell);tbody.append(hunk);
+  }else{
+  // Expand unchanged lines around hunks. Clicked row stays under pointer after re-render.
+  const contextKey=`${state.review.snapshot}\n${key(repo,path)}`,context=contextBlocks(f,state.context.get(contextKey));
+  const expand=(gap,direction,count)=>{
+    if(!canNavigate())return;
+    const shown={...state.context.get(contextKey)},row=tbody.querySelector(`.hunk[data-gap="${gap}"]`),top=row.getBoundingClientRect().top,left=scroll.scrollLeft;
+    shown[gap]={down:0,up:0,...shown[gap]};shown[gap][direction]+=count;state.context.set(contextKey,shown);renderFile();
+    const next=panel.querySelector(`.hunk[data-gap="${gap}"]`);panel.querySelector('.diff-scroll').scrollLeft=left;
+    if(next){panel.scrollTop+=next.getBoundingClientRect().top-top;(next.querySelector(`[data-direction="${direction}"]`)||next.querySelector('button'))?.focus();}
+  };
+  const gapRow=(label,gap,hidden,above,below)=>{
+    const hunk=el('tr','hunk'),cell=el('td');cell.colSpan=split?2:1;hunk.dataset.gap=gap;hunk.append(cell);tbody.append(hunk);
+    if(label)cell.append(el('span','hunk-label',label));
+    if(!hidden)return;
+    const add=(text,title,direction,count)=>{const button=btn(text,()=>expand(gap,direction,count),'hunk-expand');button.title=title;button.setAttribute('aria-label',title);button.dataset.direction=direction;cell.append(button);};
+    if(hidden>CONTEXT_STEP){
+      if(above)add(`↓ ${CONTEXT_STEP} lines`,`Show ${CONTEXT_STEP} more lines after the code above`,'down',CONTEXT_STEP);
+      if(below)add(`↑ ${CONTEXT_STEP} lines`,`Show ${CONTEXT_STEP} more lines before the code below`,'up',CONTEXT_STEP);
+    }
+    const all=`Show all ${hidden.toLocaleString()} hidden line${hidden===1?'':'s'}`;add(hidden>CONTEXT_STEP?`All ${hidden.toLocaleString()} lines`:all,all,below?'up':'down',hidden);
+  };
+  for(const block of context.blocks){
+    gapRow(`@@ before line ${block.oldStart} · after line ${block.newStart} @@`,block.gap,block.hidden,block.above,true);
     if(state.view==='unified'){
       // Keep each deletion run before its corresponding additions.
       let changed=[];
@@ -299,6 +358,8 @@ function renderFile() {
       const row=el('tr'),anchors=[];tbody.append(row);
       for(const side of sides){const line=data[side],cell=el('td',line?(data.kind==='equal'?'':side==='old'?'removed':'added'):'empty');if(line){const codeLine=el('div','code-line');codeLine.append(numberButton(row,side,line.number),codeNode(side,line));cell.append(codeLine);anchors.push({side,line:line.number});}row.append(cell);}appendThreads(row,anchors);
     }
+  }
+  if(context.tail)gapRow('',f.blocks.length,context.tail,true,false);
   }
   if(state.view!=='raw' && !f.blocks.length && !f.note)panel.append(el('div','file-note',f.movedTo?'Review the destination comparison for content changes.':f.old===f.new?'No text changes. File moved or permissions changed.':'Line-ending or final-newline change.'));
   const syntaxStatus=el('span','syntax-status');syntaxStatus.setAttribute('role','status');syntaxStatus.classList.add('sr-only');head.append(syntaxStatus);PreprHighlight.apply(table,f,'auto',syntaxStatus);

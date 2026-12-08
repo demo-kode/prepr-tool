@@ -124,6 +124,7 @@ No background agent also works: tell agent in chat to read feedback when done co
 | Keys (file list) | ↑/↓ or W/S prev/next file · →/← or D/A viewed/unviewed |
 | Filters | **Hide unchanged moves**, **Hide tests** (both on by default). Each review remembers its own **Hide tests** setting. |
 | Views | Split, Unified, Raw (full file). Drag dividers to resize. |
+| Context | Hunk row: **↓ 20 lines** / **↑ 20 lines** show more unchanged code after the hunk above or before the hunk below; **All** shows the rest. Expanded lines take comments. |
 | Tabs | **Files**, **Commits** (per repo, base to HEAD), **Discussion** (all threads) |
 | Snapshots | Selector at top. Comments stay on code they were written against. Viewed marks carry over for files unchanged since previous snapshot. |
 
