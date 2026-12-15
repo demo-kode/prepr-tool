@@ -35,7 +35,7 @@ const submission = (() => {
     const confirmed = entries.filter(([,stage]) => done.includes(stage)).length;
     const messages = {sending:'Sending your request…', requested:'Waiting for the runner',
       preparing:progress.verified ? 'Snapshot verified · agent starting' : 'Verifying the approved snapshot',
-      shipped:'Submission complete', blocked:'Submission blocked', error:'Could not submit request'};
+      shipped:'Submission complete', blocked:'Submission blocked', error:'Submission unconfirmed'};
     if (decision.status === 'preparing' && entries.some(([,stage]) => stage !== 'waiting')) {
       messages.preparing = confirmed === entries.length ? 'Recording the PR links' :
         entries.every(([,s]) => ['waiting','checking','checked'].includes(s)) ? 'Checking repositories' : 'Publishing pull requests';

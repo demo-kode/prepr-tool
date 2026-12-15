@@ -392,6 +392,9 @@ def main():
     p.add_argument('--agent-idle', type=float, metavar='MINUTES', help='End a waiting background CLI after this long without reviewer activity (default 20)')
     p.add_argument('--agent-args', nargs=2, metavar=('AGENT', 'FLAGS'), help="Permission flags for background runs, e.g. claude '--permission-mode acceptEdits'; '' restores default")
     sub.add_parser('vscode-install', help='Build and install the PrePR VS Code extension')
+    p = sub.add_parser('request-ship', help='Submit an explicit chat approval for this exact snapshot through the usual Ship it flow')
+    p.add_argument('review')
+    p.add_argument('--snapshot', required=True, type=int)
     p = sub.add_parser('close', help='Close review without PR (same as Close button)')
     p.add_argument('review')
     p = sub.add_parser('mark-sent', help='Record PRs sent from chat: review moves to Completed, PR submitted')
@@ -440,6 +443,8 @@ def main():
         if args.checks: data['checks'] = '\n'.join(c.strip() for c in args.checks if c.strip())
         result = api(args.url, '/api/reviews', data)
         print(f'{args.url}/?review={result["review"]}')
+        preview_url = args.url.replace('://127.0.0.1', '://localhost')
+        print(f'Phone preview: {preview_url}/?review={result["review"]}&snapshot={result["snapshot"]}&preview=1')
         print(f'Snapshot {result["snapshot"]}{" (unchanged)" if result["unchanged"] else ""}: {len(repos)} repos, {sum(len(r["files"]) for r in repos)} files'
               + (f', {len(data["checks"].splitlines())} checks recorded' if data.get('checks') else ''))
     elif args.command == 'feedback':
@@ -478,6 +483,11 @@ def main():
         print(json.dumps(setup_status(cfg), indent=2, ensure_ascii=False))
     elif args.command == 'vscode-install':
         print(json.dumps(vscode_install(), indent=2))
+    elif args.command == 'request-ship':
+        if not re.fullmatch(r'[A-Za-z0-9_-]+', args.review) or args.snapshot < 1:
+            raise ValueError('Expected a review ID and positive snapshot ID')
+        print(json.dumps(api(args.url, '/api/reviews/' + args.review + '/decision',
+                             {'action': 'ship', 'snapshot': args.snapshot}), indent=2))
     elif args.command == 'close':
         print(json.dumps(api(args.url, '/api/reviews/' + args.review + '/decision', {'action': 'close'}), indent=2))
     elif args.command == 'mark-sent':

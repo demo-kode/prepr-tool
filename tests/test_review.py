@@ -42,6 +42,21 @@ class ReviewTests(unittest.TestCase):
 
     def api(self,path,data=None,method=None):return review.api(self.url,path,data,method)
 
+    def test_request_ship_needs_exact_snapshot_and_is_safe_to_repeat(self):
+        first=self.api('/api/reviews',self.payload())['snapshot']
+        (self.repo/'a.txt').write_text('edited after review')
+        latest=self.api('/api/reviews',self.payload())['snapshot']
+        def request(*args):
+            return subprocess.run(['python3',str(ROOT/'review.py'),'--url',self.url,
+                                   'request-ship','task-test',*args],capture_output=True,text=True)
+        self.assertNotEqual(request().returncode,0)
+        self.assertNotEqual(request('--snapshot',str(first)).returncode,0)
+        self.assertIsNone(self.api('/api/reviews/task-test')['decision'])
+        accepted=json.loads(request('--snapshot',str(latest)).stdout)
+        self.assertEqual(accepted['status'],'requested')
+        self.assertEqual(accepted['snapshot_id'],latest)
+        self.assertEqual(json.loads(request('--snapshot',str(latest)).stdout)['id'],accepted['id'])
+
     def test_snapshot_covers_commits_index_worktree_new_deleted_and_rename(self):
         (self.repo/'a.txt').write_text('committed\ntwo\nthree\n');self.git('commit','-qam','change')
         (self.repo/'a.txt').write_text('committed\nstaged\nthree\n');self.git('add','a.txt')

@@ -243,16 +243,45 @@ button.description.open { order: 9; flex-basis: 100%; padding: 0 0 10px; white-s
   .crumb h1 { font-size: 15px; }
 }
 @media (max-width: 620px) {
+  /* A wrapping WebView needs document content to establish its height. */
+  html, body, #app { display: block; height: auto; overflow: visible; }
   .topbar { gap: 8px; padding: 0 10px; }
+  .file-header { position: static; }
+  .workspace { min-height: 0; }
   .review-sub { padding: 0 10px; gap: 0 12px; }
-  .tabs { gap: 14px; }
   /* Bar wraps to two rows: location, then controls. Nothing is hidden. */
   .topbar { height: auto; min-height: 48px; flex-wrap: wrap; row-gap: 6px; padding: 8px 10px; }
   .crumb { flex-basis: calc(100% - 40px); }
-  .top-right { flex: 1; justify-content: flex-end; }
-  #review-tools select { max-width: 150px; }
-  .facts > :not(.progress) { display: none; }
+  .top-right { flex: 1 0 100%; min-width: 0; flex-wrap: wrap; gap: 6px; }
+  .top-right:has(#watcher-indicator[hidden]):has(#review-tools:empty) { display: none; }
+  #watcher-indicator .watcher-label { display: inline; }
+  #watcher-action { margin-left: auto; }
+  #review-tools { flex: 1 0 100%; min-width: 0; gap: 4px; }
+  #review-tools select { flex: 1; min-width: 0; max-width: none; height: 38px; }
+  #review-tools button { height: 38px; padding: 0 10px; }
+  #watcher-action button, .file-nav { min-height: 34px; }
+  .line-number, .code-line { min-height: 30px; }
+  .code-line { align-items: baseline; }
+  button.description:not(.open) { display: block; flex-basis: 100%; padding-bottom: 6px; }
+  .facts { position: relative; }
+  .checks { position: static; }
+  .checks pre { max-height: 50vh; overflow: auto; }
+  .tabs { gap: 10px; }
+  .composer-actions { flex-wrap: wrap; }
+  .composer-actions .shortcut { display: none; }
+  .composer-author { flex-basis: 100%; }
+  .composer textarea, .composer-author input { font-size: 16px; }
+  .facts > :not(.progress, .checks) { display: none; }
   .thread-row td { padding-left: 10px; padding-right: 10px; }
   .review-link { grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .review-where { align-items: flex-start; }
 }
+
+.preview .review-close, .preview .review-edit:not(.line-number),
+.preview #watcher-indicator, .preview .line-number:before { display: none; }
+.preview .line-number { cursor: default; opacity: 1; }
+.top-right .preview-note { display: inline; font-size: 12px; color: var(--muted); }
+.handoff { width: min(440px, 92vw); overflow-wrap: anywhere; }
+.handoff h2 { margin: 0; font-size: 18px; }
+.handoff textarea { width: 100%; min-height: 84px; padding: 8px; font-size: 16px; }
+.handoff button { min-height: 40px; }

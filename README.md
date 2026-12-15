@@ -37,6 +37,14 @@ First agent run asks two things once, stored in `.local/setup.json` (no secrets)
 open reviews in VS Code? How to reach your PR platform (GitHub, Azure DevOps, ...)?
 Check or change: `python3 review.py setup [--vscode installed|declined] [--pr-platform P --pr-access TEXT]`.
 
+### Android
+
+- **Codex preview**. Open the phone link from `publish`. Browse the pinned diff. Viewed marks
+  last only in the current view. Send feedback in chat. **Ship via chat** prepares an approval
+  message. Send it to your coding agent to request PRs for that snapshot. Stale approvals fail.
+- **Chrome over Wi-Fi or NetBird**. [Set up private forwarding](docs/android.md) for direct comments
+  and **Ship it**. The web service stays on loopback.
+
 ### VS Code
 
 ```bash

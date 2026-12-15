@@ -1,11 +1,23 @@
 'use strict';
 const app = document.querySelector('#app');
+const params = new URLSearchParams(location.search);
+const preview = params.get('preview') === '1';
+if (preview) {
+  document.body.classList.add('preview');
+  document.querySelector('.all-reviews').href = '/?preview=1';
+}
+// Embedded previews may deny storage. Keep the review usable without saved preferences.
+const preferences = {
+  getItem(key) { try { return localStorage.getItem(key); } catch { return null; } },
+  setItem(key, value) { try { localStorage.setItem(key, value); } catch {} },
+};
+const savedView = preferences.getItem('prepr-view');
 // Reviewer name: asked where a comment is written, not in the top bar.
-const author = () => localStorage.getItem('prepr-author') || 'Reviewer';
+const author = () => preferences.getItem('prepr-author') || 'Reviewer';
 const decisionTokens = {closed:['closed','Closed'],shipped:['shipped','PR submitted'],blocked:['blocked','Ship blocked'],requested:['pending','Ship requested'],preparing:['pending','Submitting PRs']};
-const state = { review: null, selected: null, tab: 'files', query: '', threadFilter: 'all', hideNoDiff: localStorage.getItem('prepr-hide-nodiff')!=='0', hideTests: true, sidebarScroll: null, watcher: null, expanded: new Set(), context: new Map(), file: null, request: 0, draft: false, view: ['split','unified','raw'].includes(localStorage.getItem('prepr-view')) ? localStorage.getItem('prepr-view') : 'split' };
+const state = { review: null, selected: null, tab: 'files', query: '', threadFilter: 'all', hideNoDiff: preferences.getItem('prepr-hide-nodiff')!=='0', hideTests: true, sidebarScroll: null, watcher: null, expanded: new Set(), context: new Map(), file: null, request: 0, draft: false, view: ['split','unified','raw'].includes(savedView) ? savedView : matchMedia('(max-width: 620px)').matches ? 'unified' : 'split' };
 function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; }
-function btn(text, action, cls='') { const n=el('button',cls,text); n.type='button'; if(cls.split(' ').includes('review-edit'))n.disabled=!!state.review?.decision; n.addEventListener('click', () => Promise.resolve(action()).catch(error => toast(error.message))); return n; }
+function btn(text, action, cls='') { const n=el('button',cls,text); n.type='button'; if(cls.split(' ').includes('review-edit'))n.disabled=preview||!!state.review?.decision; n.addEventListener('click', () => Promise.resolve(action()).catch(error => toast(error.message))); return n; }
 function iconBtn(label,icon,action,cls='') {
   const button=btn('',action,`icon-button ${cls}`);button.title=label;button.setAttribute('aria-label',label);
   const paths={refresh:'M20 7v5h-5 M20 12a8 8 0 1 0-2 5 M20 7l-3-3',split:'M3 4h18v16H3z M12 4v16',unified:'M3 4h18v16H3z M6 9h12 M6 15h12',raw:'M8 6l-6 6 6 6 M16 6l6 6-6 6 M14 3l-4 18',trash:'M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7'};
@@ -13,7 +25,7 @@ function iconBtn(label,icon,action,cls='') {
   const path=document.createElementNS(svg.namespaceURI,'path');path.setAttribute('d',paths[icon]);svg.append(path);button.append(svg);return button;
 }
 function savedWidth(key, fallback, min, max) {
-  const value=Number(localStorage.getItem(key));return Number.isFinite(value)&&value>=min&&value<=max?value:fallback;
+  const value=Number(preferences.getItem(key));return Number.isFinite(value)&&value>=min&&value<=max?value:fallback;
 }
 function resizeHandle(label, read, write, bounds, fromPointer, reset, step=10) {
   const handle=el('div','resize-handle');handle.tabIndex=0;handle.setAttribute('role','separator');
@@ -36,7 +48,26 @@ const embedded=(()=>{try{return window.self!==window.top;}catch{return true;}})(
 function hostPost(message){if(embedded)window.parent.postMessage(message,'*');}
 function ask(message,ok){return new Promise(resolve=>{const d=el('dialog','ask'),actions=el('div','ask-actions'),cancel=el('button','','Cancel'),go=el('button','danger',ok);cancel.type=go.type='button';cancel.onclick=()=>d.close('cancel');go.onclick=()=>d.close('ok');actions.append(cancel,go);d.append(el('p','',message),actions);d.addEventListener('close',()=>{resolve(d.returnValue==='ok');d.remove();});document.body.append(d);d.showModal();cancel.focus();});}
 if(embedded)document.addEventListener('click',e=>{const a=e.target.closest?.('a[href]');if(!a)return;const url=new URL(a.href,location.href);if(url.origin===location.origin&&a.target!=='_blank')return;e.preventDefault();if(/^https?:$/.test(url.protocol))hostPost({type:'prepr:open-external',url:url.href});},true);
-async function api(path, data, method='POST') { const response=await fetch(path, data===undefined ? {} : {method,headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}); const result=await response.json(); if(!response.ok) throw Error(result.error || 'Request failed'); return result; }
+async function api(path, data, method='POST') {
+  if(preview && data!==undefined) throw Error('Read-only preview. Send feedback in chat.');
+  const read=data===undefined;
+  const options=read?{}:{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(data)};
+  // Retry a lost read once. A lost POST response may already have committed.
+  for(let attempt=0;;attempt++){
+    let response, result;
+    try {
+      response=await fetch(path,{...options,signal:AbortSignal.timeout(30000)});
+      result=await response.json();
+    } catch {
+      if(!read)throw Error('No confirmation. Refresh to check before retrying.');
+      if(attempt)throw Error('Cannot load PrePR. Check your connection and retry.');
+      await new Promise(resolve=>setTimeout(resolve,500));
+      continue;
+    }
+    if(!response.ok)throw Error(result.error||'Request failed');
+    return result;
+  }
+}
 // Earlier threads stay visible on later snapshots unless file deleted.
 function fileThreads(repo,path,status) { return state.review.threads.filter(t=>t.repo===repo&&t.path===path&&(t.snapshot_id===state.review.snapshot||(t.snapshot_id<state.review.snapshot&&status!=='D'))); }
 function hideTestsKey(reviewId) { return `prepr-hide-tests:${reviewId}`; }
@@ -110,7 +141,7 @@ function canNavigate() {
   return false;
 }
 window.addEventListener('beforeunload', event=>{if(state.draft){event.preventDefault();event.returnValue='';}});
-function setLocation() { const url=new URL(location); url.search=''; url.searchParams.set('review',state.review.id); url.searchParams.set('snapshot',state.review.snapshot); if(state.selected) {url.searchParams.set('repo',state.selected.repo);url.searchParams.set('file',state.selected.path);} history.replaceState(null,'',url); hostPost({type:'prepr:location',title:state.review.title,href:url.href}); }
+function setLocation() { const url=new URL(location); url.search=preview?'?preview=1':''; url.searchParams.set('review',state.review.id); url.searchParams.set('snapshot',state.review.snapshot); if(state.selected) {url.searchParams.set('repo',state.selected.repo);url.searchParams.set('file',state.selected.path);} history.replaceState(null,'',url); hostPost({type:'prepr:location',title:state.review.title,href:url.href}); }
 let pendingReview = null;
 async function openReview(id, snapshot, selection, stillFollowing) {
   if (stillFollowing && pendingReview) return;
@@ -119,7 +150,7 @@ async function openReview(id, snapshot, selection, stillFollowing) {
   try {
     const review = await request;
     if (pendingReview !== request || (stillFollowing && !stillFollowing())) return;
-    state.hideTests = localStorage.getItem(hideTestsKey(review.id)) !== '0';
+    state.hideTests = preferences.getItem(hideTestsKey(review.id)) !== '0';
     state.review = review;
   } finally {
     if (pendingReview === request) pendingReview = null;
@@ -134,10 +165,35 @@ async function openReview(id, snapshot, selection, stillFollowing) {
   if(state.tab==='files') await loadFile(); else renderOther();
 }
 async function refresh() { if(!canNavigate())return; await openReview(state.review.id,state.review.snapshot); toast('Comments refreshed'); }
+// Mobile previews can read local pages but may block every POST.
+function shipViaChat() {
+  const r=state.review;
+  if(r.decision || r.snapshot!==r.snapshots[0].id) {
+    toast('Open the latest active snapshot to ship.');
+    return;
+  }
+  const dialog=el('dialog','ask handoff'),actions=el('div','ask-actions');
+  const text=el('textarea');
+  text.readOnly=true;text.setAttribute('aria-label','Approval message');
+  text.value=`Ship PrePR ${r.id} snapshot ${r.snapshot}`;
+  const copy=btn('Copy message',async()=>{
+    try {
+      await navigator.clipboard.writeText(text.value);
+      copy.textContent='Copied';
+    } catch {
+      text.focus();text.select();copy.textContent='Select and copy';
+    }
+  },'primary');
+  actions.append(btn('Cancel',()=>dialog.close()),copy);
+  dialog.append(el('h2','','Ship via chat'),el('p','',r.title),
+    el('p','','Send this message in your coding chat to approve this snapshot and request PR submission. Copying alone sends nothing.'),text,actions);
+  dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+  document.body.append(dialog);dialog.showModal();
+}
 // Top bar: where you are, plus the open review's own controls. Emptied on the list page.
 function paintBar(r) {
   const crumb=document.querySelector('.crumb-review'),tools=document.querySelector('#review-tools'),back=document.querySelector('.all-reviews');
-  crumb.replaceChildren();tools.replaceChildren();
+  crumb.replaceChildren();tools.replaceChildren();document.querySelector('.preview-note')?.remove();
   // Agent state belongs to a review: nothing to show on the list.
   document.querySelector('#watcher-indicator').hidden=!r;
   if(!r){back.setAttribute('aria-current','page');return;}
@@ -146,13 +202,14 @@ function paintBar(r) {
   const versions=el('select');versions.setAttribute('aria-label','Review snapshot');
   r.snapshots.forEach((v,i)=>{const o=el('option','',`Snapshot ${r.snapshots.length-i}${i===0?' · latest':''} — ${time(v.created)}`);o.value=v.id;versions.append(o);});versions.value=r.snapshot;
   versions.addEventListener('change',()=>{if(!canNavigate()){versions.value=r.snapshot;return;}openReview(r.id,Number(versions.value)).catch(e=>toast(e.message));});
-  tools.append(versions,iconBtn('Refresh','refresh',refresh,'quiet'),btn('Close',()=>PreprLive.decide('close'),'review-close quiet'),btn('Ship it',()=>PreprLive.decide('ship'),'primary review-ship'),el('span','status-token decision-chip'));
+  if(preview)tools.before(el('span','preview-note','Preview · Send feedback in chat'));
+  tools.append(versions,iconBtn('Refresh','refresh',refresh,'quiet'),btn('Close',()=>PreprLive.decide('close'),'review-close quiet'),btn(preview?'Ship via chat':'Ship it',()=>preview?shipViaChat():PreprLive.decide('ship'),'primary review-ship'),el('span','status-token decision-chip'));
   paintDecision(r.decision);
 }
 // Decided review: its state replaces Close and Ship it. No dead buttons.
 function paintDecision(d) {
   for(const button of document.querySelectorAll('.review-ship,.review-close'))button.hidden=!!d;
-  for(const button of document.querySelectorAll('.review-edit'))button.disabled=!!d;
+  for(const button of document.querySelectorAll('.review-edit'))button.disabled=preview||!!d;
   const chip=document.querySelector('.decision-chip');if(!chip)return;chip.hidden=!d;
   // Progress of a pending request lives in the agent indicator; the chip names the decision.
   if(d){const [kind,text]=['requested','preparing'].includes(d.status)?['pending','Ship requested']:decisionTokens[d.status];chip.className='status-token decision-chip '+kind;chip.textContent=text;}
@@ -180,7 +237,7 @@ function renderShell() {
   if(state.tab==='files') {
     const workspace=el('div','workspace');let width=savedWidth('prepr-sidebar-width',280,180,600);
     workspace.style.setProperty('--sidebar-width',`${Math.min(width,window.innerWidth*.5)}px`);
-    const divider=resizeHandle('Resize file list',()=>width,value=>{width=value;workspace.style.setProperty('--sidebar-width',`${value}px`);localStorage.setItem('prepr-sidebar-width',value);},()=>[180,Math.min(600,window.innerWidth*.6)],x=>x-workspace.getBoundingClientRect().left,280);
+    const divider=resizeHandle('Resize file list',()=>width,value=>{width=value;workspace.style.setProperty('--sidebar-width',`${value}px`);preferences.setItem('prepr-sidebar-width',value);},()=>[180,Math.min(600,window.innerWidth*.6)],x=>x-workspace.getBoundingClientRect().left,280);
     divider.classList.add('sidebar-divider');workspace.append(el('aside','sidebar'),divider,el('section','main-panel'));app.append(workspace);renderSidebar();
   } else app.append(el('section',state.tab==='commits'?'commits-page':'discussion'));
 }
@@ -189,7 +246,7 @@ function renderSidebar() {
   const tools=el('div','sidebar-tools'),search=el('input','search');search.type='search';search.placeholder='Find a file…';search.setAttribute('aria-label','Filter files');search.value=state.query;
   const all=state.review.repos.flatMap(r=>r.files),filter=(stateKey,storage,text,title,count)=>{
     if(!count)return;const label=el('label','sidebar-filter'),box=el('input');box.type='checkbox';box.checked=state[stateKey];
-    box.addEventListener('change',()=>{state[stateKey]=box.checked;localStorage.setItem(storage,box.checked?'1':'0');paint();});
+    box.addEventListener('change',()=>{state[stateKey]=box.checked;preferences.setItem(storage,box.checked?'1':'0');paint();});
     label.title=title;label.append(box,document.createTextNode(`${text} (${count})`));tools.append(label);
   };
   tools.append(search);
@@ -233,7 +290,7 @@ function statusMark(f) {
 }
 // Update viewed in place; keeps list focus and scroll.
 async function setViewed(repo,path,value) {
-  await api(`/api/snapshots/${state.review.snapshot}/viewed`,{repo,path,viewed:value});
+  if(!preview)await api(`/api/snapshots/${state.review.snapshot}/viewed`,{repo,path,viewed:value});
   state.review.viewed=state.review.viewed.filter(v=>v.repo!==repo||v.path!==path);if(value)state.review.viewed.push({repo,path});
   const node=[...document.querySelectorAll('.file-nav')].find(n=>n.dataset.key===key(repo,path));
   if(node){node.querySelector('.view-tick')?.remove();if(value)node.append(el('span','view-tick','✓'));}
@@ -271,10 +328,10 @@ function renderFile() {
   if(['R','C'].includes(f.status)||f.oldRepo){const from=f.oldRepo?`${f.oldRepo}/${f.oldPath}`:f.oldPath;origin.textContent=`${f.status==='C'?'copied':'moved'} from ${from}`;if(f.oldBase)origin.title=`Compared with ${from} @ ${f.oldBase.slice(0,8)}`;}
   if(f.movedTo){origin.append(document.createTextNode('moved to '),btn(`${f.movedTo.repo}/${f.movedTo.path}`,()=>selectFile(f.movedTo),'origin-link'));}
   const stats=el('span','stats');stats.append(el('span','plus',`+${f.added}`),el('span','minus',`−${f.removed}`));head.append(stats);
-  const actions=el('div','file-actions');const label=el('label'),checkbox=el('input','viewed-toggle');checkbox.type='checkbox';checkbox.checked=viewed(repo,path);checkbox.addEventListener('change',()=>setViewed(repo,path,checkbox.checked).catch(e=>{checkbox.checked=!checkbox.checked;toast(e.message);}));label.append(checkbox,document.createTextNode('Viewed'));actions.append(label);
+  const actions=el('div','file-actions');const label=el('label'),checkbox=el('input','viewed-toggle');checkbox.type='checkbox';checkbox.checked=viewed(repo,path);checkbox.addEventListener('change',()=>setViewed(repo,path,checkbox.checked).catch(e=>{checkbox.checked=!checkbox.checked;toast(e.message);}));label.append(checkbox,document.createTextNode(preview?'Viewed locally':'Viewed'));actions.append(label);
   actions.append(btn('Comment on file',startFileComment,'review-edit'));
   const views=el('div','view-switch');views.setAttribute('role','group');views.setAttribute('aria-label','Code view');
-  for(const view of ['split','unified','raw']){const button=iconBtn(view[0].toUpperCase()+view.slice(1),view,()=>{if(!canNavigate())return;state.view=view;localStorage.setItem('prepr-view',view);renderFile();});button.setAttribute('aria-pressed',state.view===view?'true':'false');views.append(button);}
+  for(const view of ['split','unified','raw']){const button=iconBtn(view[0].toUpperCase()+view.slice(1),view,()=>{if(!canNavigate())return;state.view=view;preferences.setItem('prepr-view',view);renderFile();});button.setAttribute('aria-pressed',state.view===view?'true':'false');views.append(button);}
   actions.append(views);head.append(actions);panel.append(head);
   
   panel.append(el('section','file-discussion'));
@@ -297,7 +354,7 @@ function renderFile() {
       heading.append(cell);thead.append(heading);table.append(thead);
   }
   const tbody=el('tbody');table.append(tbody);scroll.append(table);frame.append(scroll);panel.append(frame);
-  if(split){const divider=resizeHandle('Resize diff columns',()=>ratio,value=>{ratio=value;frame.style.setProperty('--split-ratio',`${value}%`);localStorage.setItem('prepr-split-ratio',value);},()=>[20,80],x=>(x-frame.getBoundingClientRect().left)/frame.getBoundingClientRect().width*100,50,2);divider.classList.add('diff-divider');frame.append(divider);}
+  if(split){const divider=resizeHandle('Resize diff columns',()=>ratio,value=>{ratio=value;frame.style.setProperty('--split-ratio',`${value}%`);preferences.setItem('prepr-split-ratio',value);},()=>[20,80],x=>(x-frame.getBoundingClientRect().left)/frame.getBoundingClientRect().width*100,50,2);divider.classList.add('diff-divider');frame.append(divider);}
   const threads=fileThreads(repo,path,f.status).map(t=>carryThread(t,f)),placed=new Set();
   for(const thread of threads.filter(t=>t.side==='file')){placed.add(thread.id);panel.querySelector('.file-discussion').append(renderThread(thread));}
   const appendThreads=(row,anchors)=>{
@@ -369,7 +426,7 @@ function composer(onSave,onCancel,label='Add a comment') {
   const box=el('form','composer');box.append(el('label','composer-label',label));const input=el('textarea');input.placeholder='Ask a question or suggest a change…';input.setAttribute('aria-label',label);input.maxLength=20000;input.required=true;box.append(input);
   const error=el('p','draft-error');box.append(error);const actions=el('div','composer-actions');
   const who=el('label','composer-author','Comment as'),name=el('input');name.id='author';name.maxLength=100;name.value=author();name.setAttribute('aria-label','Comment author');who.append(name);
-  const keep=()=>{localStorage.setItem('prepr-author',name.value.trim()||'Reviewer');name.value=author();};name.addEventListener('change',keep);
+  const keep=()=>{preferences.setItem('prepr-author',name.value.trim()||'Reviewer');name.value=author();};name.addEventListener('change',keep);
   actions.append(who,el('span','shortcut','Ctrl / ⌘ + Enter to send'));const cancel=btn('Cancel',()=>{state.draft=false;onCancel();});const save=el('button','primary','Post comment');save.type='submit';actions.append(cancel,save);box.append(actions);
   input.addEventListener('input',()=>{state.draft=!!input.value;});
   box.addEventListener('submit',async event=>{event.preventDefault();if(!input.value.trim())return;keep();save.disabled=true;error.textContent='';try{await onSave(input.value.trim());state.draft=false;}catch(e){error.textContent=e.message;save.disabled=false;}});
@@ -470,18 +527,18 @@ async function home(tab){
   const page=el('section','home');page.append(el('h1','sr-only','Reviews'));
   const tabs=el('nav','tabs home-tabs');
   for(const [id,label,list] of [['active','Active',active],['completed','Completed',done]]){
-    const b=btn(label,()=>{const url=new URL(location);url.search=id==='completed'?'?tab=completed':'';history.replaceState(null,'',url);return home(id);},'tab'+(state.homeTab===id?' active':''));b.append(el('span','count',String(list.length)));tabs.append(b);
+    const b=btn(label,()=>{const url=new URL(location);url.search=id==='completed'?'?tab=completed':'';if(preview)url.searchParams.set('preview','1');history.replaceState(null,'',url);return home(id);},'tab'+(state.homeTab===id?' active':''));b.append(el('span','count',String(list.length)));tabs.append(b);
   }
   page.append(tabs);
   const list=state.homeTab==='completed'?done:active;
   for(const r of list){
     // Row: what it is on the left, where it stands on the right.
-    const item=el('div','review-item'),link=el('a','review-link'),what=el('div','review-what'),where=el('div','review-where'),d=r.decision;link.href=`/?review=${encodeURIComponent(r.id)}`;
+    const item=el('div','review-item'),link=el('a','review-link'),what=el('div','review-what'),where=el('div','review-where'),d=r.decision;link.href=`/?review=${encodeURIComponent(r.id)}${preview?'&preview=1':''}`;
     what.append(el('h2','',r.title),el('p','',r.description));
     if(d){const [cls,text]=decisionTokens[d.status];where.append(el('span','status-token '+cls,text));}
     else if(r.openThreads)where.append(el('span','status-token open',`${r.openThreads} open thread${r.openThreads===1?'':'s'}`));
     const meta=el('div','meta-line');meta.append(el('span','',r.id),el('span','',`Updated ${time(r.updated)}`));where.append(meta);link.append(what,where);item.append(link);
-    if(completed(r))item.append(iconBtn('Delete review','trash',async()=>{if(!await ask(`Delete “${r.title}” with its snapshots and comments? This cannot be undone.`,'Delete'))return;await api('/api/reviews/'+encodeURIComponent(r.id),{},'DELETE');toast('Review deleted');await home();},'delete-review quiet'));
+    if(!preview&&completed(r))item.append(iconBtn('Delete review','trash',async()=>{if(!await ask(`Delete “${r.title}” with its snapshots and comments? This cannot be undone.`,'Delete'))return;await api('/api/reviews/'+encodeURIComponent(r.id),{},'DELETE');toast('Review deleted');await home();},'delete-review quiet'));
     page.append(item);
   }
   if(!list.length){const empty=el('div','empty-state');
@@ -490,5 +547,4 @@ async function home(tab){
     page.append(empty);}
   app.replaceChildren(page);hostPost({type:'prepr:location',title:'Reviews',href:location.href});
 }
-const params=new URLSearchParams(location.search);
-(params.has('review')?openReview(params.get('review'),params.get('snapshot'),params.has('repo')&&params.has('file')?{repo:params.get('repo'),path:params.get('file')}:null):home()).catch(error=>{app.replaceChildren(el('div','error',error.message));});
+(params.has('review')?openReview(params.get('review'),params.get('snapshot'),params.has('repo')&&params.has('file')?{repo:params.get('repo'),path:params.get('file')}:null):home()).catch(error=>{app.replaceChildren(el('div','error',error.message),btn('Retry',()=>location.reload()));});
