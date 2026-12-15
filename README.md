@@ -39,7 +39,8 @@ Check or change: `python3 review.py setup [--vscode installed|declined] [--pr-pl
 
 ### Android
 
-- **Codex preview**. Open the phone link from `publish`. Browse the pinned diff. Viewed marks
+- **Codex preview**. Tell the agent you are on your phone, or run `python3 review.py phone REVIEW_ID`.
+  Open the link in the connected app. Normal publishing prints only the desktop link. Viewed marks
   last only in the current view. Send feedback in chat. **Ship via chat** prepares an approval
   message. Send it to your coding agent to request PRs for that snapshot. Stale approvals fail.
 - **Chrome over Wi-Fi or NetBird**. [Set up private forwarding](docs/android.md) for direct comments

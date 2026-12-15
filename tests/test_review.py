@@ -42,6 +42,20 @@ class ReviewTests(unittest.TestCase):
 
     def api(self,path,data=None,method=None):return review.api(self.url,path,data,method)
 
+    def test_phone_link_pins_selected_snapshot_without_republishing(self):
+        first=self.api('/api/reviews',self.payload())['snapshot']
+        (self.repo/'a.txt').write_text('new change')
+        latest=self.api('/api/reviews',self.payload())['snapshot']
+        def link(*args):
+            return subprocess.check_output(['python3',str(ROOT/'review.py'),'--url',self.url,
+                                            'phone','task-test',*args],text=True).strip()
+        base=f'http://localhost:{self.http.server_port}/?review=task-test&snapshot='
+        self.assertEqual(link(),base+str(latest)+'&preview=1')
+        self.assertEqual(link('--snapshot',str(first)),base+str(first)+'&preview=1')
+        current=self.api('/api/reviews/task-test')
+        self.assertEqual(len(current['snapshots']),2)
+        self.assertIsNone(current['decision'])
+
     def test_request_ship_needs_exact_snapshot_and_is_safe_to_repeat(self):
         first=self.api('/api/reviews',self.payload())['snapshot']
         (self.repo/'a.txt').write_text('edited after review')
@@ -197,7 +211,10 @@ class ReviewTests(unittest.TestCase):
         manifest=self.root/'review.json';manifest.write_text(json.dumps({'id':'task-test','title':'Test task','repos':[{'name':'repo','path':str(self.repo),'base':self.base}]}))
         def publish(*extra):
             return subprocess.check_output(['python3',str(ROOT/'review.py'),'--url',self.url,'publish',str(manifest),*extra],text=True)
-        self.assertIn('2 checks recorded',publish('--checks','npm test: 150 passed','--checks',' terraform fmt -check: clean '))
+        output=publish('--checks','npm test: 150 passed','--checks',' terraform fmt -check: clean ')
+        self.assertIn('2 checks recorded',output)
+        self.assertNotIn('preview=',output)
+        self.assertEqual(output.splitlines()[0],self.url+'/?review=task-test')
         shown=self.api('/api/reviews/task-test');self.assertEqual(shown['checks'],'npm test: 150 passed\nterraform fmt -check: clean')
         # Same bytes published again without a record: snapshot and record stay.
         self.assertIn('(unchanged)',publish());self.assertEqual(self.api('/api/reviews/task-test')['snapshot'],shown['snapshot'])
