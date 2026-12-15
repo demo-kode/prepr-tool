@@ -1,10 +1,33 @@
 'use strict';
 const app = document.querySelector('#app');
 const params = new URLSearchParams(location.search);
-const preview = params.get('preview') === '1';
+const preview = params.has('phone') || params.has('preview');
+const phoneKey = params.get('phone') || '';
+let expired = false, phoneTimer;
+function endPreview() {
+  if(expired)return;
+  expired = true;
+  clearInterval(phoneTimer);
+  document.body.replaceChildren(el('p','error','Phone preview ended. Ask for a new link to review again.'));
+}
 if (preview) {
   document.body.classList.add('preview');
-  document.querySelector('.all-reviews').href = '/?preview=1';
+  document.querySelector('.all-reviews').hidden = true;
+  let active = Date.now(), confirmed = active, checking = false;
+  const check = async () => {
+    if(expired) return;
+    if(Date.now()-confirmed >= 30000 || Date.now()-active >= 300000) return endPreview();
+    if(document.hidden || checking) return;
+    checking = true;
+    try { await api('/api/phone'); confirmed = Date.now(); }
+    catch { /* Stop displaying code if confirmation lapses. */ }
+    finally { checking = false; }
+  };
+  for(const event of ['pointerdown','scroll','keydown'])
+    document.addEventListener(event,()=>{active=Date.now();},{capture:true,passive:true});
+  document.addEventListener('visibilitychange',check);
+  window.addEventListener('pageshow',check);
+  phoneTimer=setInterval(check,8000);
 }
 // Embedded previews may deny storage. Keep the review usable without saved preferences.
 const preferences = {
@@ -49,7 +72,9 @@ function hostPost(message){if(embedded)window.parent.postMessage(message,'*');}
 function ask(message,ok){return new Promise(resolve=>{const d=el('dialog','ask'),actions=el('div','ask-actions'),cancel=el('button','','Cancel'),go=el('button','danger',ok);cancel.type=go.type='button';cancel.onclick=()=>d.close('cancel');go.onclick=()=>d.close('ok');actions.append(cancel,go);d.append(el('p','',message),actions);d.addEventListener('close',()=>{resolve(d.returnValue==='ok');d.remove();});document.body.append(d);d.showModal();cancel.focus();});}
 if(embedded)document.addEventListener('click',e=>{const a=e.target.closest?.('a[href]');if(!a)return;const url=new URL(a.href,location.href);if(url.origin===location.origin&&a.target!=='_blank')return;e.preventDefault();if(/^https?:$/.test(url.protocol))hostPost({type:'prepr:open-external',url:url.href});},true);
 async function api(path, data, method='POST') {
+  if(preview && (expired || !phoneKey)) { endPreview(); throw Error('Phone preview ended'); }
   if(preview && data!==undefined) throw Error('Read-only preview. Send feedback in chat.');
+  if(preview)path+=(path.includes('?')?'&':'?')+'phone='+encodeURIComponent(phoneKey);
   const read=data===undefined;
   const options=read?{}:{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(data)};
   // Retry a lost read once. A lost POST response may already have committed.
@@ -64,6 +89,7 @@ async function api(path, data, method='POST') {
       await new Promise(resolve=>setTimeout(resolve,500));
       continue;
     }
+    if(preview && response.status===403)endPreview();
     if(!response.ok)throw Error(result.error||'Request failed');
     return result;
   }
@@ -141,7 +167,7 @@ function canNavigate() {
   return false;
 }
 window.addEventListener('beforeunload', event=>{if(state.draft){event.preventDefault();event.returnValue='';}});
-function setLocation() { const url=new URL(location); url.search=preview?'?preview=1':''; url.searchParams.set('review',state.review.id); url.searchParams.set('snapshot',state.review.snapshot); if(state.selected) {url.searchParams.set('repo',state.selected.repo);url.searchParams.set('file',state.selected.path);} history.replaceState(null,'',url); hostPost({type:'prepr:location',title:state.review.title,href:url.href}); }
+function setLocation() { if(preview)return;const url=new URL(location); url.search=''; url.searchParams.set('review',state.review.id); url.searchParams.set('snapshot',state.review.snapshot); if(state.selected) {url.searchParams.set('repo',state.selected.repo);url.searchParams.set('file',state.selected.path);} history.replaceState(null,'',url); hostPost({type:'prepr:location',title:state.review.title,href:url.href}); }
 let pendingReview = null;
 async function openReview(id, snapshot, selection, stillFollowing) {
   if (stillFollowing && pendingReview) return;
@@ -168,8 +194,8 @@ async function refresh() { if(!canNavigate())return; await openReview(state.revi
 // Mobile previews can read local pages but may block every POST.
 function shipViaChat() {
   const r=state.review;
-  if(r.decision || r.snapshot!==r.snapshots[0].id) {
-    toast('Open the latest active snapshot to ship.');
+  if(expired || r.decision || r.snapshot!==r.snapshots[0].id) {
+    toast('Ask for the latest snapshot to ship.');
     return;
   }
   const dialog=el('dialog','ask handoff'),actions=el('div','ask-actions');
@@ -201,8 +227,9 @@ function paintBar(r) {
   const title=el('h1','',r.title);title.title=r.title;crumb.append(el('span','crumb-sep','/'),title,el('span','crumb-id',r.id));
   const versions=el('select');versions.setAttribute('aria-label','Review snapshot');
   r.snapshots.forEach((v,i)=>{const o=el('option','',`Snapshot ${r.snapshots.length-i}${i===0?' · latest':''} — ${time(v.created)}`);o.value=v.id;versions.append(o);});versions.value=r.snapshot;
+  versions.disabled=preview;
   versions.addEventListener('change',()=>{if(!canNavigate()){versions.value=r.snapshot;return;}openReview(r.id,Number(versions.value)).catch(e=>toast(e.message));});
-  if(preview)tools.before(el('span','preview-note','Preview · Send feedback in chat'));
+  if(preview)tools.before(el('span','preview-note','Private preview · Expires after 15 min'));
   tools.append(versions,iconBtn('Refresh','refresh',refresh,'quiet'),btn('Close',()=>PreprLive.decide('close'),'review-close quiet'),btn(preview?'Ship via chat':'Ship it',()=>preview?shipViaChat():PreprLive.decide('ship'),'primary review-ship'),el('span','status-token decision-chip'));
   paintDecision(r.decision);
 }
@@ -233,7 +260,7 @@ function renderShell() {
   // Filled only when there is something to say: ship result, start progress, agent away.
   app.append(el('div','live-review-status'));
   if(globalThis.PreprLive)PreprLive.refresh();
-  if(r.snapshot!==r.snapshots[0].id) {const banner=el('div','banner','You’re viewing an earlier snapshot. Comments stay attached to this version.');banner.append(btn('Open latest',()=>{if(canNavigate())return openReview(r.id);}));app.append(banner);}
+  if(r.snapshot!==r.snapshots[0].id) {const banner=el('div','banner','You’re viewing an earlier snapshot. Comments stay attached to this version.');if(!preview)banner.append(btn('Open latest',()=>{if(canNavigate())return openReview(r.id);}));app.append(banner);}
   if(state.tab==='files') {
     const workspace=el('div','workspace');let width=savedWidth('prepr-sidebar-width',280,180,600);
     workspace.style.setProperty('--sidebar-width',`${Math.min(width,window.innerWidth*.5)}px`);
@@ -527,13 +554,13 @@ async function home(tab){
   const page=el('section','home');page.append(el('h1','sr-only','Reviews'));
   const tabs=el('nav','tabs home-tabs');
   for(const [id,label,list] of [['active','Active',active],['completed','Completed',done]]){
-    const b=btn(label,()=>{const url=new URL(location);url.search=id==='completed'?'?tab=completed':'';if(preview)url.searchParams.set('preview','1');history.replaceState(null,'',url);return home(id);},'tab'+(state.homeTab===id?' active':''));b.append(el('span','count',String(list.length)));tabs.append(b);
+    const b=btn(label,()=>{const url=new URL(location);url.search=id==='completed'?'?tab=completed':'';history.replaceState(null,'',url);return home(id);},'tab'+(state.homeTab===id?' active':''));b.append(el('span','count',String(list.length)));tabs.append(b);
   }
   page.append(tabs);
   const list=state.homeTab==='completed'?done:active;
   for(const r of list){
     // Row: what it is on the left, where it stands on the right.
-    const item=el('div','review-item'),link=el('a','review-link'),what=el('div','review-what'),where=el('div','review-where'),d=r.decision;link.href=`/?review=${encodeURIComponent(r.id)}${preview?'&preview=1':''}`;
+    const item=el('div','review-item'),link=el('a','review-link'),what=el('div','review-what'),where=el('div','review-where'),d=r.decision;link.href=`/?review=${encodeURIComponent(r.id)}`;
     what.append(el('h2','',r.title),el('p','',r.description));
     if(d){const [cls,text]=decisionTokens[d.status];where.append(el('span','status-token '+cls,text));}
     else if(r.openThreads)where.append(el('span','status-token open',`${r.openThreads} open thread${r.openThreads===1?'':'s'}`));

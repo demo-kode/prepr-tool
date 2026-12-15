@@ -56,6 +56,11 @@ README has manifest fields and startup commands.
   Add `--snapshot ID` if they named a version. Use the server snapshot ID, not the display number.
   Send the URL as a clickable Markdown link in the chat body. Question cards may block links.
   Use the normal service. No extra listener, VPN change or public URL.
+  Open within two minutes. Only one link is active. Never log the URL or token in a ledger.
+- When the user leaves phone review, says they are back on desktop or asks to stop,
+  run `python3 review.py phone-off` immediately. Never renew or reissue automatically.
+  A disconnected preview times out after 30 seconds. Maximum session length is 15 minutes.
+  If you started the optional Chrome tunnel, stop its launcher too.
 - The connected phone preview reads the pinned diff. Send feedback in chat. **Ship via chat**
   prepares a message for the user to send. Opening or copying it grants no approval.
 - Only on an explicit user approval such as `Ship PrePR REVIEW_ID snapshot ID`, run

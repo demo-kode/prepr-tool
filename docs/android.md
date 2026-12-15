@@ -32,9 +32,12 @@ service, including all reviews and Ship it. Close the tunnel after reviewing.
 3. Bookmark [PrePR](http://127.0.0.1:18744/) in Chrome. Open a review, post comments
    or tap **Ship it**. The host runner handles submission. Check the status before
    resubmitting after connection loss.
-4. Disconnect the Android tunnel, then stop the launcher with Ctrl+C. Stopping the
-   listener alone can leave an established connection active. Restart both ends if
-   either address changes.
+4. Disconnect the Android tunnel when done or stop the launcher with Ctrl+C.
+   The launcher waits two minutes for one connection and closes the listening port
+   on acceptance. The tunnel ends on disconnect or after 15 minutes. Closing a Chrome
+   tab alone leaves the SSH client connected. Restart both ends for a fresh session.
+
+`review.py phone-off` revokes the separate Codex preview. It does not stop SSH.
 
 Keep the Docker port bound to loopback. Never expose the unauthenticated web service
 on Wi-Fi or the VPN.

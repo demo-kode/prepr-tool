@@ -5,6 +5,9 @@ import json
 import os
 import re
 import sqlite3
+import secrets
+import threading
+import time
 import uuid
 import live_review
 from contextlib import contextmanager
@@ -184,6 +187,51 @@ def carry_viewed(db, previous, sid, data):
             db.execute('INSERT OR IGNORE INTO viewed VALUES(?,?,?)', (sid, row['repo'], row['path']))
 
 
+# One short-lived preview per server. Restart, replacement or phone-off revokes it.
+phone_lock = threading.Lock()
+PHONE_OPEN_SECONDS = 120
+PHONE_IDLE_SECONDS = 30
+PHONE_MAX_SECONDS = 900
+
+
+def phone_access(server, db, data):
+    with phone_lock:
+        if data.get('action') == 'off':
+            server.phone = None
+            return {'active': False}
+        if data.get('action') != 'open':
+            raise ValueError('Expected open or off')
+        rid, sid = required_text(data, 'review'), data.get('snapshot')
+        if sid is None:
+            sid = db.execute('SELECT max(id) FROM snapshots WHERE review_id=?', (rid,)).fetchone()[0]
+        if type(sid) is not int or not db.execute(
+                'SELECT 1 FROM snapshots WHERE review_id=? AND id=?', (rid, sid)).fetchone():
+            raise LookupError('Snapshot not in this review')
+        token = secrets.token_urlsafe(32)
+        start = time.time()
+        server.phone = {'review': rid, 'snapshot': sid, 'token': token,
+                        'until': start + PHONE_OPEN_SECONDS, 'end': start + PHONE_MAX_SECONDS}
+        return {'snapshot': sid, 'token': token}
+
+
+def allow_preview(server, path, query):
+    with phone_lock:
+        access = getattr(server, 'phone', None)
+        now = time.time()
+        if not access or now >= access['until']:
+            server.phone = None
+            return False
+        tokens = query.get('phone', [])
+        if len(tokens) != 1 or not secrets.compare_digest(tokens[0].encode(), access['token'].encode()):
+            return False
+        rid, sid = access['review'], access['snapshot']
+        detail = path == f'/api/reviews/{rid}' and query.get('snapshot') == [str(sid)]
+        if not detail and path not in ('/api/phone', f'/api/snapshots/{sid}/file'):
+            return False
+        access['until'] = min(access['end'], now + PHONE_IDLE_SECONDS)
+        return True
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
@@ -194,6 +242,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Type', mime)
         self.send_header('Content-Length', str(len(body)))
         self.send_header('Cache-Control', 'no-store')
+        self.send_header('Referrer-Policy', 'no-referrer')
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'self' vscode-webview: vscode-file:; base-uri 'none'; form-action 'self'")
         self.end_headers()
@@ -223,7 +272,17 @@ class Handler(BaseHTTPRequestHandler):
                 return
             url = urlsplit(self.path)
             path = url.path
-            query = parse_qs(url.query)
+            query = parse_qs(url.query, keep_blank_values=True)
+            if path.startswith('/api/') and path != '/api/health':
+                if 'phone' in query:
+                    if method != 'GET' or not allow_preview(self.server, path, query):
+                        self.send(403, {'error': 'Phone access is off or expired'})
+                        return
+                # The read-only mobile relay drops client headers. No fallback to desktop reads.
+                elif method == 'GET' and self.headers.get('Content-Type') != 'application/json' and (
+                        self.headers.get('Sec-Fetch-Mode') not in ('cors', 'same-origin')):
+                    self.send(403, {'error': 'Open a phone link from the working agent'})
+                    return
             data = {}
             if method != 'GET':
                 if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
@@ -248,6 +307,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send(500, {'error': 'Server error; check container logs'})
 
     def route(self, db, method, path, query, data):
+        if path == '/api/phone':
+            if method == 'POST':
+                return phone_access(self.server, db, data)
+            if method == 'GET' and 'phone' in query:
+                return {'active': True}
+            raise LookupError('No preview')
         message_match = re.fullmatch(r'/api/messages/(\d+)', path)
         if message_match and method == 'DELETE':
             db.execute('UPDATE messages SET deleted=deleted WHERE id=?',(message_match[1],))
@@ -311,7 +376,10 @@ class Handler(BaseHTTPRequestHandler):
                 brief['files'] = [{k:v for k,v in f.items() if k not in ('old', 'new', 'blocks')} for f in r['files']]
                 repos.append(brief)
             viewed = [dict(row) for row in db.execute('SELECT repo,path FROM viewed WHERE snapshot_id=?', (sid,))]
-            return {**dict(review), 'decision':live_review.decision(db,rid), 'snapshot': sid, 'snapshots': versions, 'checks': payload.get('checks', ''), 'repos': repos, 'threads': threads(db, rid), 'viewed': viewed}
+            discussion = threads(db, rid)
+            if 'phone' in query:
+                discussion = [t for t in discussion if t['snapshot_id'] == sid]
+            return {**dict(review), 'decision':live_review.decision(db,rid), 'snapshot': sid, 'snapshots': versions, 'checks': payload.get('checks', ''), 'repos': repos, 'threads': discussion, 'viewed': viewed}
         match = re.fullmatch(r'/api/reviews/([A-Za-z0-9_-]+)/feedback', path)
         if match and method == 'GET':
             latest = db.execute('SELECT max(id) FROM snapshots WHERE review_id=?', (match[1],)).fetchone()[0]

@@ -1,5 +1,6 @@
 'use strict';
 (() => {
+  if(preview)return;
   let refreshing=false,watchedReview=null,lastCheck=0;
   // Top bar, beside the indicator. Click goes to service; host agent runner polls it. Works in any browser.
   function resumeButton(rid){
@@ -42,7 +43,7 @@
       const watching=!!result.watcher?.active&&!result.decision,w=watching?result.watcher:null,busy=!!w&&w.activity!=='idle';
       const doing=busy?`${w.activity==='code'?'changing code':'writing a reply'} for ${w.threads.length} thread${w.threads.length===1?'':'s'}`:'';
       // Offer start when nobody is attached and the review still needs an agent.
-      const offer=!preview&&!result.watcher?.active&&(!result.decision||['requested','preparing'].includes(result.decision.status));
+      const offer=!result.watcher?.active&&(!result.decision||['requested','preparing'].includes(result.decision.status));
       const action=!offer?'':['requested','starting'].includes(result.start?.status)?'starting':'start';
       const shipping=result.decision?.status==='preparing'&&!result.watcher?.error;
       indicator(watching||shipping,shipping?'Submitting PRs':busy?'Agent working':watching?'Agent watching':'Not watching',busy?`${w.author} is ${doing}`:watching?`${w.author} is watching this review`:shipping?'Working agent is submitting pull requests':'No agent is watching this review',busy||shipping,action,rid);
@@ -51,7 +52,7 @@
       const editable = () => state.draft || document.querySelector('.composer, dialog[open]') ||
         document.activeElement?.matches('input,select,textarea');
       const current = state.review;
-      const stillFollowing = () => !preview && holder.isConnected && state.review === current && !current.decision &&
+      const stillFollowing = () => holder.isConnected && state.review === current && !current.decision &&
         current.snapshot === current.snapshots[0].id && !editable();
       if (result.latestSnapshot > current.snapshot && stillFollowing()) {
         await openReview(rid, undefined, undefined, stillFollowing);

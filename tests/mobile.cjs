@@ -33,10 +33,14 @@ const url=process.env.PREPR_TEST_URL || 'http://127.0.0.1:18745';
           document.querySelector('#app').scrollWidth<=innerWidth),'overflow at '+width);
       }
     }
+    const grant=await fetch(url+'/api/phone',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({action:'open',review:id,snapshot})});
+    const {token}=await grant.json();
+    const previewLink=link+'&phone='+token+'&snapshot='+snapshot;
     let reads=0;
-    await page.route('**/api/reviews/'+id+'?snapshot='+snapshot, route=>
+    await page.route('**/api/reviews/'+id+'?snapshot='+snapshot+'&phone=*', route=>
       ++reads===1 ? route.abort() : route.continue());
-    await page.goto(link+'&preview=1&snapshot='+snapshot);
+    await page.goto(previewLink);
     await page.locator('.diff.unified').waitFor();
     assert.equal(reads,2);
     // A wrap-content WebView may measure the page with just the header visible.
@@ -58,11 +62,18 @@ const url=process.env.PREPR_TEST_URL || 'http://127.0.0.1:18745';
     assert.deepEqual(writes,[]);
     assert.equal((await (await fetch(url+'/api/reviews/'+id)).json()).decision,null);
     file.new='newer\n';const latest=await publish();
-    await button('Open updated diff').waitFor();
     assert.equal(new URL(page.url()).searchParams.get('snapshot'),String(snapshot));
-    await button('Open updated diff').tap();
-    await page.getByText('newer',{exact:true}).first().waitFor();
-    assert.equal(new URL(page.url()).searchParams.get('preview'),'1');
+    assert.ok(await page.locator('#review-tools select').isDisabled());
+    assert.ok(await page.locator('.all-reviews').isHidden());
+    await button('Refresh').tap();
+    await page.getByText('Comments refreshed').waitFor();
+    assert.equal(await page.getByText('newer',{exact:true}).count(),0);
+    await fetch(url+'/api/phone',{method:'POST',headers:{'Content-Type':'application/json'},body:'{"action":"off"}'});
+    await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+    await page.getByText(/Phone preview ended/).waitFor();
+    assert.equal(await page.locator('.code-line').count(),0);
+    await page.goto(previewLink);
+    await page.getByText(/Phone preview ended/).waitFor();
     assert.deepEqual(writes,[]);
     await page.goto(link);
     await button('Start watching').waitFor();

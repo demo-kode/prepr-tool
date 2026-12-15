@@ -43,6 +43,9 @@ Check or change: `python3 review.py setup [--vscode installed|declined] [--pr-pl
   Open the link in the connected app. Normal publishing prints only the desktop link. Viewed marks
   last only in the current view. Send feedback in chat. **Ship via chat** prepares an approval
   message. Send it to your coding agent to request PRs for that snapshot. Stale approvals fail.
+  Each link replaces the last and grants read access to one snapshot. Keep it private.
+  Open within two minutes. Access expires after 30 seconds without preview requests or
+  15 minutes total. Run `python3 review.py phone-off` to revoke immediately.
 - **Chrome over Wi-Fi or NetBird**. [Set up private forwarding](docs/android.md) for direct comments
   and **Ship it**. The web service stays on loopback.
 

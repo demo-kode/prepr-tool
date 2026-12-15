@@ -8,6 +8,9 @@ from pathlib import Path
 import pwd
 import re
 import shutil
+import signal
+import socket
+import time
 import subprocess
 
 
@@ -58,7 +61,7 @@ def main():
     authorized = base / hashlib.sha256(key.encode()).hexdigest()
     authorized.write_text(key + '\n')
     options = [
-        f'ListenAddress {host}', f'AllowUsers {user}@{args.phone}', f'AuthorizedKeysFile "{authorized}"',
+        f'AllowUsers {user}@{args.phone}', f'AuthorizedKeysFile "{authorized}"',
         'AuthenticationMethods publickey', 'PasswordAuthentication no', 'KbdInteractiveAuthentication no',
         'MaxSessions 0', 'AllowStreamLocalForwarding no', 'AllowTcpForwarding local',
         'PermitOpen 127.0.0.1:18744', 'PidFile none', 'ClientAliveInterval 30', 'ClientAliveCountMax 3',
@@ -67,10 +70,46 @@ def main():
     subprocess.run(['ssh-keygen', '-lf', host_key], check=True)
     print(f'ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 '
           f'-L 127.0.0.1:18744:127.0.0.1:18744 -p 18745 {user}@{host}', flush=True)
-    print('Chrome: http://127.0.0.1:18744/   Stop the tunnel on Android, then press Ctrl+C here.', flush=True)
+    print('Chrome: http://127.0.0.1:18744/   One connection, 15 minutes maximum. Ctrl+C to stop.', flush=True)
     sshd = str(Path(sshd).resolve())
-    os.execv(sshd, [sshd, '-D', '-e', '-f', '/dev/null', '-h', str(host_key), '-p', '18745',
-                    *[arg for option in options for arg in ('-o', option)]])
+    command = [sshd, '-i', '-e', '-f', '/dev/null', '-h', str(host_key),
+               *[arg for option in options for arg in ('-o', option)]]
+    # Let the socket cleanup run when the launcher is stopped externally.
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
+    try:
+        serve_once(host, args.phone, command)
+    except KeyboardInterrupt:
+        print('Phone access off.')
+
+
+def serve_once(host, phone, command):
+    # Hand one socket to sshd in inetd mode. No listener stays behind after disconnect.
+    deadline = time.monotonic() + 120
+    with socket.create_server((str(host), 18745)) as listener:
+        while True:
+            listener.settimeout(max(0.01, deadline - time.monotonic()))
+            try:
+                connection, address = listener.accept()
+            except TimeoutError:
+                raise SystemExit('No connection within two minutes. Phone access off.')
+            if address[0] == str(phone):
+                break
+            connection.close()
+            if time.monotonic() >= deadline:
+                raise SystemExit('Phone access off.')
+    with connection:
+        try:
+            # sshd also returns 255 on ordinary client disconnects. Keep its diagnostics.
+            result = subprocess.run(command, stdin=connection, stdout=connection, timeout=900)
+            if result.returncode not in (0, 255):
+                raise SystemExit(result.returncode)
+        except subprocess.TimeoutExpired:
+            print('Phone session expired.')
+        finally:
+            try:
+                connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
 
 
 if __name__ == '__main__':

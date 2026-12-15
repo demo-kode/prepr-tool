@@ -392,7 +392,8 @@ def main():
     p.add_argument('--agent-idle', type=float, metavar='MINUTES', help='End a waiting background CLI after this long without reviewer activity (default 20)')
     p.add_argument('--agent-args', nargs=2, metavar=('AGENT', 'FLAGS'), help="Permission flags for background runs, e.g. claude '--permission-mode acceptEdits'; '' restores default")
     sub.add_parser('vscode-install', help='Build and install the PrePR VS Code extension')
-    p = sub.add_parser('phone', help='Print a pinned link for a connected phone preview')
+    sub.add_parser('phone-off', help='Revoke the connected phone preview immediately')
+    p = sub.add_parser('phone', help='Enable one short-lived, read-only phone preview')
     p.add_argument('review')
     p.add_argument('--snapshot', type=int)
     p = sub.add_parser('request-ship', help='Submit an explicit chat approval for this exact snapshot through the usual Ship it flow')
@@ -487,10 +488,12 @@ def main():
     elif args.command == 'phone':
         if not re.fullmatch(r'[A-Za-z0-9_-]+', args.review):
             raise ValueError('Invalid review ID')
-        version = '' if args.snapshot is None else f'?snapshot={args.snapshot}'
-        shown = api(args.url, '/api/reviews/' + args.review + version)
+        shown = api(args.url, '/api/phone', {'action':'open', 'review':args.review, 'snapshot':args.snapshot})
         url = args.url.rstrip('/').replace('://127.0.0.1', '://localhost')
-        print(f'{url}/?review={args.review}&snapshot={shown["snapshot"]}&preview=1')
+        print(f'{url}/?review={args.review}&snapshot={shown["snapshot"]}&phone={shown["token"]}')
+    elif args.command == 'phone-off':
+        api(args.url, '/api/phone', {'action':'off'})
+        print('Phone preview off')
     elif args.command == 'request-ship':
         if not re.fullmatch(r'[A-Za-z0-9_-]+', args.review) or args.snapshot < 1:
             raise ValueError('Expected a review ID and positive snapshot ID')

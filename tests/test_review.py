@@ -50,11 +50,60 @@ class ReviewTests(unittest.TestCase):
             return subprocess.check_output(['python3',str(ROOT/'review.py'),'--url',self.url,
                                             'phone','task-test',*args],text=True).strip()
         base=f'http://localhost:{self.http.server_port}/?review=task-test&snapshot='
-        self.assertEqual(link(),base+str(latest)+'&preview=1')
-        self.assertEqual(link('--snapshot',str(first)),base+str(first)+'&preview=1')
+        issued=link()
+        self.assertTrue(issued.startswith(base+str(latest)+'&phone='))
+        pinned=link('--snapshot',str(first))
+        self.assertTrue(pinned.startswith(base+str(first)+'&phone='))
+        def read(sid, url):
+            path=f'/api/reviews/task-test?snapshot={sid}&'+url.split('&')[-1]
+            with urlopen(self.url+path) as result:
+                return json.load(result)
+        with self.assertRaises(HTTPError):read(latest,issued)
+        self.assertEqual(read(first,pinned)['snapshot'],first)
+        with self.assertRaises(HTTPError):read(latest,pinned)
+        subprocess.check_output(['python3',str(ROOT/'review.py'),'--url',self.url,'phone-off'])
+        with self.assertRaises(HTTPError):read(first,pinned)
         current=self.api('/api/reviews/task-test')
         self.assertEqual(len(current['snapshots']),2)
         self.assertIsNone(current['decision'])
+
+    def test_phone_access_is_scoped_and_expires(self):
+        from unittest.mock import patch
+        (self.repo/'a.txt').write_text('change')
+        sid=self.api('/api/reviews',self.payload())['snapshot']
+        grant={'action':'open','review':'task-test','snapshot':sid}
+        def issue():
+            return 'phone='+self.api('/api/phone',grant)['token']
+        def denied(path,body=None):
+            req=Request(self.url+path,data=body,headers={'Content-Type':'application/json'} if body else {})
+            with self.assertRaises(HTTPError) as caught: urlopen(req)
+            self.assertEqual(caught.exception.code,403)
+        detail=f'/api/reviews/task-test?snapshot={sid}'
+        denied(detail)
+        denied(detail+'&preview=1')
+        denied('/api/phone?phone=invalid')
+        with patch.object(server,'time') as clock:
+            clock.time.return_value=1000
+            unused=issue()
+            clock.time.return_value+=server.PHONE_OPEN_SECONDS
+            denied('/api/phone?'+unused)
+            token=issue()
+            denied('/api/reviews?'+token)
+            denied('/api/reviews/another?snapshot=1&'+token)
+            denied('/api/reviews/task-test/decision?'+token,b'{}')
+            denied('/api/phone?'+token,b'{}')
+            denied(f'/api/snapshots/{sid+1}/file?repo=repo&path=a.txt&'+token)
+            with urlopen(self.url+f'/api/snapshots/{sid}/file?repo=repo&path=a.txt&'+token) as response:
+                self.assertEqual(json.load(response)['new'],'change')
+            clock.time.return_value+=server.PHONE_IDLE_SECONDS
+            denied('/api/phone?'+token)
+            token=issue()
+            for _ in range(server.PHONE_MAX_SECONDS//10-1):
+                clock.time.return_value+=10
+                self.assertTrue(self.api('/api/phone?'+token)['active'])
+            clock.time.return_value+=10
+            denied('/api/phone?'+token)
+        self.assertIsNone(self.api(detail)['decision'])
 
     def test_request_ship_needs_exact_snapshot_and_is_safe_to_repeat(self):
         first=self.api('/api/reviews',self.payload())['snapshot']
@@ -213,7 +262,7 @@ class ReviewTests(unittest.TestCase):
             return subprocess.check_output(['python3',str(ROOT/'review.py'),'--url',self.url,'publish',str(manifest),*extra],text=True)
         output=publish('--checks','npm test: 150 passed','--checks',' terraform fmt -check: clean ')
         self.assertIn('2 checks recorded',output)
-        self.assertNotIn('preview=',output)
+        self.assertNotIn('phone=',output)
         self.assertEqual(output.splitlines()[0],self.url+'/?review=task-test')
         shown=self.api('/api/reviews/task-test');self.assertEqual(shown['checks'],'npm test: 150 passed\nterraform fmt -check: clean')
         # Same bytes published again without a record: snapshot and record stay.
