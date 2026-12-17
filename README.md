@@ -104,7 +104,9 @@ python3 review.py agent-ensure                 # start runner by hand
 
 - Runner: one small host process, no model. Polls local service, keeps watcher slot of each
   recorded review, survives sleep and restarts. Started by `agent-start` (systemd user unit when
-  available, else detached); VS Code extension brings it back at window start.
+  available, else detached). Configured desktop publishes also check the runner and restart it
+  when needed. If Ship it reports no answer, run `python3 review.py agent-ensure` in the PrePR
+  folder and click **Retry runner**. This reuses the original approval and snapshot.
 - One CLI conversation per review. First comment batch or Ship it click starts recorded CLI with
   whole context as text (task context from working agent, review, repos, manifest, threads, rules);
   later batches go into that same conversation. Claude Code process stays up between batches; Codex

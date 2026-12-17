@@ -103,6 +103,14 @@ const post=async(path,data)=>{const r=await fetch(url+path,{method:'POST',header
  await page.reload();await page.getByText('Ship it requested · waiting for the working agent',{exact:true}).waitFor();
  const overlay=page.getByRole('dialog',{name:'Pull request submission'});
  await overlay.getByText('Waiting for the runner').waitFor();
+ const retry=overlay.getByRole('button',{name:'Retry runner'});
+ const decision=async()=> (await (await fetch(url+'/api/reviews/'+shipId+'/watch')).json()).decision;
+ const approved=await decision();
+ await overlay.getByText(/Your approval is saved/).waitFor({timeout:20000});
+ await retry.click();
+ await retry.waitFor({state:'hidden'});
+ assert.deepEqual(await decision(),approved);
+
  await overlay.getByRole('button',{name:'Hide progress'}).click();
  await page.getByRole('button',{name:'Submission details'}).click();
  const handoff=await post('/api/reviews/'+shipId+'/watch',{action:'start',token,author:'Codex',session:'fixture-session'});

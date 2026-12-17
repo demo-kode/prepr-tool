@@ -6,7 +6,8 @@ const submission = (() => {
   const rows = panel.querySelector('ul');
   const note = panel.querySelector('.submission-note');
   const result = panel.querySelector('.submission-result');
-  const dismiss = panel.querySelector('button');
+  const dismiss = panel.querySelector('button[autofocus]');
+  const retry = panel.querySelector('.retry-runner');
   const statuses = {waiting:'Waiting', checking:'Running checks', checked:'Checks passed', pushing:'Pushing branch', pushed:'Branch pushed',
     creating:'Opening PR', opened:'PR opened', updating:'Updating PR', updated:'PR updated', sent:'PR submitted'};
   const done = ['opened','updated'];
@@ -42,6 +43,16 @@ const submission = (() => {
     }
     summary.textContent = messages[decision.status];
     note.textContent = warning;
+    retry.hidden = decision.status !== 'requested' || !warning;
+    retry.onclick = async () => {
+      retry.disabled = true;
+      try {
+        await api('/api/reviews/'+review.id+'/resume',{action:'retry-ship',request:decision.id});
+        PreprLive.refresh();
+      } catch (error) {
+        note.textContent = error.message;
+      } finally { retry.disabled = false; }
+    };
     bar.max = 3 + entries.length * 3;
     bar.value = complete ? bar.max : Number(!!claimed) + Number(!!progress.verified) +
       entries.reduce((n,[,s]) => n + Number(!['waiting','checking'].includes(s)) + Number(['pushed','creating','updating',...done].includes(s)) + Number(done.includes(s)),0);
@@ -79,8 +90,9 @@ const submission = (() => {
   function update(review, watch) {
     const decision = watch.decision;
     if (pending || decision?.action !== 'ship') return;
-    const issue = watch.watcher?.error || (watch.start?.status === 'failed' ? watch.start.error :
-      watch.start?.status === 'unanswered' ? 'The runner has not answered. Hide progress to start it again.' : '');
+    const issue = watch.start?.status === 'failed' ? watch.start.error :
+      watch.start?.status === 'unanswered' ? 'Runner did not answer. Run python3 review.py agent-ensure in the PrePR folder, then retry here. Your approval is saved.' :
+      watch.start ? '' : watch.watcher?.error;
     reviewId = review.id;
     const active = ['requested','preparing'].includes(decision.status);
     render(review, decision, active ? issue : '');

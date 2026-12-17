@@ -138,10 +138,13 @@ def decide(db, rid, data):
     raise ValueError('Invalid review decision')
 
 
+WATCH_TIMEOUT = 120
+
+
 def watcher(db, rid):
     row = db.execute('SELECT * FROM review_watchers WHERE review_id=?', (rid,)).fetchone()
     if row is None: return None
-    active = not row['stopped'] and row['updated'] > time.time()-120 and not decision(db,rid)
+    active = not row['stopped'] and row['updated'] > time.time()-WATCH_TIMEOUT and not decision(db,rid)
     resumable = row['agent'] in ('codex', 'claude') and bool(row['session'])
     return {'author': row['author'], 'active': active, 'activity': row['activity'] if active else 'idle',
             'threads': json.loads(row['activity_threads']) if active else [], 'agent': row['agent'], 'resumable': resumable,
@@ -176,15 +179,29 @@ def resume_target(db, rid):
 START_ANSWER, START_CLAIM, START_LAUNCH, START_SHOWN = 10, 30, 300, 900
 
 
-def start_status(db, rid):
+def start_status(db, rid, current=None):
     # Page view of last Start watching click. No session IDs.
     row = db.execute('SELECT * FROM review_starts WHERE review_id=?', (rid,)).fetchone()
-    if row is None: return None
+    pending = current and current['status'] == 'requested'
     now = time.time()
-    if row['error']: return {'status': 'failed', 'error': row['error']} if now-row['requested'] < START_SHOWN else None
-    if row['claimed'] is not None: return {'status': 'starting'} if now-row['claimed'] < START_LAUNCH else None
-    if now-row['requested'] < START_ANSWER: return {'status': 'requested'}
-    return {'status': 'unanswered'} if now-row['requested'] < START_SHOWN else None
+    if row is None:
+        # An attached runner may have died after its last heartbeat.
+        if pending and db.execute('SELECT 1 FROM review_watchers WHERE review_id=? AND updated<=?',
+                                  (rid, now-WATCH_TIMEOUT)).fetchone():
+            return {'status': 'unanswered'}
+        return None
+    if row['error'] and now-row['requested'] < START_SHOWN:
+        return {'status': 'failed', 'error': row['error']}
+    if row['claimed'] is not None:
+        if now-row['claimed'] < START_LAUNCH: return {'status': 'starting'}
+    elif now-row['requested'] < START_ANSWER:
+        return {'status': 'requested'}
+    elif now-row['requested'] < START_SHOWN:
+        return {'status': 'unanswered'}
+    # A missed Ship it stays visible until retried. Old clicks still expire.
+    if pending:
+        return {'status': 'unanswered'}
+    return None
 
 
 def pending_starts(db):
@@ -196,7 +213,14 @@ def start(db, rid, data):
     # Serialize click, claim and failure report.
     db.execute('UPDATE reviews SET updated=updated WHERE id=?', (rid,))
     action = data.get('action')
-    if action == 'request':
+    if action in ('request', 'retry-ship'):
+        if action == 'retry-ship':
+            current = decision(db, rid)
+            if not current or current['status'] != 'requested' or current['id'] != data.get('request'):
+                raise ValueError('Submission already handled or changed')
+            status = start_status(db, rid, current)
+            if not status or status['status'] not in ('failed', 'unanswered'):
+                return status or {'status': 'none'}
         target = resume_target(db, rid)
         if target['active']: raise ValueError(f"{target['author'] or 'An agent'} is already watching")
         db.execute("INSERT OR REPLACE INTO review_starts(review_id,id,requested,claimed,error) VALUES(?,?,?,NULL,'')", (rid, uuid.uuid4().hex, time.time()))

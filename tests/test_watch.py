@@ -131,6 +131,16 @@ class WatchTests(unittest.TestCase):
         self.payload['id']='shut';self.api('/api/reviews',self.payload);self.api('/api/reviews/shut/decision',{'action':'close'})
         self.assertEqual(self.api('/api/resume-requests'),{'reviews':['lonely']})
 
+    def test_ship_retry_after_attached_runner_stops(self):
+        self.start()
+        ship = self.api('/api/reviews/demo/decision', {'action':'ship', 'snapshot':self.sid})
+        retry = {'action':'retry-ship', 'request':ship['id']}
+        self.assertEqual(self.api('/api/reviews/demo/resume', retry), {'status':'none'})
+        with mock.patch.object(live_review.time, 'time', return_value=time.time()+live_review.WATCH_TIMEOUT+1):
+            self.assertEqual(self.api('/api/reviews/demo/watch')['start'], {'status':'unanswered'})
+            self.assertEqual(self.api('/api/reviews/demo/resume', retry), {'status':'requested'})
+            self.assertEqual(self.api('/api/resume-requests')['reviews'], ['demo'])
+
     def test_runner_failure_shows_until_next_start(self):
         self.start();state=json.loads(self.state.read_text());post=lambda d:self.api('/api/reviews/demo/watch',d)
         with self.assertRaises(ValueError):post({'action':'fail','token':state['token'],'error':''})

@@ -241,6 +241,41 @@ class AgentTests(unittest.TestCase):
             self.assertIn(text, retry)
         self.assertNotIn('Worktrees verified identical', retry); self.assertEqual(self.view()['decision']['status'], 'shipped')
 
+    def test_publish_checks_runner_only_on_configured_desktop(self):
+        setup = self.root/'setup.json'
+        with mock.patch.object(review, 'setup_path', return_value=setup), mock.patch.object(os, 'geteuid', return_value=1000), \
+                mock.patch.object(review_agent, 'ensure') as ensure:
+            review.ensure_desktop_runner(review.DESKTOP_URL)
+            setup.write_text('{}')
+            review.ensure_desktop_runner(self.url)
+            ensure.assert_not_called()
+            review.ensure_desktop_runner(review.DESKTOP_URL)
+            ensure.assert_called_once_with(review.DESKTOP_URL)
+            ensure.side_effect = ValueError('runner stopped')
+            with mock.patch.object(sys, 'stderr') as errors:
+                review.ensure_desktop_runner(review.DESKTOP_URL)
+                self.assertIn('agent-ensure', str(errors.write.call_args_list))
+
+    def test_expired_ship_retry_keeps_approval_and_launches_once(self):
+        with mock.patch.object(time, 'time', return_value=time.time()-1800):
+            original = self.api('/api/reviews/demo/decision', {'action':'ship', 'snapshot':self.sid})
+        self.assertEqual(self.view()['start'], {'status':'unanswered'})
+        self.assertEqual(self.api('/api/resume-requests')['reviews'], [])
+        path = '/api/reviews/demo/resume'
+        retry = {'action':'retry-ship', 'request':original['id']}
+        with self.assertRaisesRegex(ValueError, 'already handled'):
+            self.api(path, dict(retry, request='stale'))
+        for _ in range(2):
+            self.assertEqual(self.api(path, retry), {'status':'requested'})
+        self.mode('ship')
+        self.run_job()
+        self.sup.tick()
+        result = self.view()['decision']
+        self.assertEqual((result['id'], result['snapshot_id'], result['status']), (original['id'], self.sid, 'shipped'))
+        self.assertEqual(len(self.calls()), 1)
+        with self.assertRaisesRegex(ValueError, 'already handled'):
+            self.api(path, retry)
+
     def test_ship_it_alone_attaches_agent_on_unrecorded_review(self):
         self.api('/api/reviews/demo/decision', {'action': 'ship', 'snapshot': self.sid})
         self.assertEqual(self.view()['start'], {'status': 'requested'})

@@ -347,9 +347,24 @@ def open_review(url, review, snapshot=None):
         raise ValueError('No browser available; open ' + target)
     return {'opened': kind, 'url': target}
 
+DESKTOP_URL = 'http://127.0.0.1:18744'
+
+
+def ensure_desktop_runner(url):
+    # Desktop publishes can happen after a reboot, without a VS Code window.
+    if url != DESKTOP_URL or os.name != 'posix' or os.geteuid() == 0 or not setup_path().is_file():
+        return
+    try:
+        import review_agent
+        review_agent.ensure(url)
+    except (OSError, ValueError) as exc:
+        # The snapshot is already saved. Never repeat publication to retry startup.
+        print(f'Runner unavailable ({exc}). Run python3 review.py agent-ensure before Ship it.', file=sys.stderr)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--url', default=os.environ.get('PREPR_URL', 'http://127.0.0.1:18744'))
+    parser.add_argument('--url', default=os.environ.get('PREPR_URL', DESKTOP_URL))
     sub = parser.add_subparsers(dest='command', required=True)
     p = sub.add_parser('publish', help='Capture all specified repositories, including uncommitted files')
     p.add_argument('manifest', type=Path)
@@ -446,6 +461,7 @@ def main():
         # Only from this call, never from the reused manifest: a record must not outlive the state it checked.
         if args.checks: data['checks'] = '\n'.join(c.strip() for c in args.checks if c.strip())
         result = api(args.url, '/api/reviews', data)
+        ensure_desktop_runner(args.url)
         print(f'{args.url}/?review={result["review"]}')
         print(f'Snapshot {result["snapshot"]}{" (unchanged)" if result["unchanged"] else ""}: {len(repos)} repos, {sum(len(r["files"]) for r in repos)} files'
               + (f', {len(data["checks"].splitlines())} checks recorded' if data.get('checks') else ''))

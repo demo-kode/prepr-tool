@@ -110,7 +110,8 @@
 #submission[data-status="blocked"] .submission-summary, #submission[data-status="error"] .submission-summary { color: var(--red); }
 .submission-result { font-size: 13px; }
 .submission-result:empty, .submission-note:empty { display: none; }
-#submission footer { display: flex; justify-content: flex-end; margin-top: 20px; }
+#submission .retry-runner[hidden] { display: none; }
+#submission footer { display: flex; gap: 8px; justify-content: flex-end; margin-top: 20px; }
 /* ---- Streamlined layout ----
    Fixed top bar says where you are and holds the review's controls; everything below scrolls inside #app.
    One accent. Radii: 6 controls, 8 surfaces, full for state chips. */

@@ -337,8 +337,9 @@ class Handler(BaseHTTPRequestHandler):
             if method == 'GET':
                 rid = watch_match[1]
                 latest = db.execute('SELECT max(id) FROM snapshots WHERE review_id=?', (rid,)).fetchone()[0]
-                return {'watcher': live_review.watcher(db, rid), 'decision': live_review.decision(db, rid),
-                        'start': live_review.start_status(db, rid), 'latestSnapshot': latest}
+                decision = live_review.decision(db, rid)
+                return {'watcher': live_review.watcher(db, rid), 'decision': decision,
+                        'start': live_review.start_status(db, rid, decision), 'latestSnapshot': latest}
         if method == 'GET' and path == '/api/health':
             return {'ok': True}
         assets = {
